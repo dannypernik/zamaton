@@ -13,3 +13,6 @@ extract_images.py
 /rw-worksheets/
 /practice-tests/
 *.json
+# Personal tooling that pulls new ids from the tpa checkout; not for other users
+/update_question_bank.py
+/update_question_bank.sh
