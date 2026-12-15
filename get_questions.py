@@ -29,6 +29,10 @@ Usage:
   python3 get_questions.py --section math --domains Algebra,"Advanced Math" --limit 20
   python3 get_questions.py --section math --ids ac472881,3f5a3602
   python3 get_questions.py --section math --ids-file wanted_ids.txt
+  python3 get_questions.py --section math --raw   # → math-question-bank-raw.json
+  python3 get_questions.py --section math --resume # fill in only what's missing: fetches
+                                                  # new questions and stamps date_added on
+                                                  # existing ones that lack it
 """
 
 import argparse
@@ -39,6 +43,7 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 
 import requests
 
@@ -206,7 +211,34 @@ def build_record(meta, detail):
         "answers": answers,
         "correct": correct,
         "explanation": f"<div>{detail.get('rationale') or ''}</div>",
+        "date_added": format_date_added(meta.get("createDate")),
     }
+
+
+def format_date_added(create_ms):
+    """College Board's createDate (epoch ms) as the m/d/Y string generate.py's
+    new-questions mode matches on; None when the list gave no createDate."""
+    if not create_ms:
+        return None
+    return datetime.fromtimestamp(create_ms / 1000, tz=timezone.utc).strftime("%m/%d/%Y")
+
+
+def stamp_missing_dates(results, question_list):
+    """Add date_added to records that lack it; return how many were stamped.
+
+    Records scraped before date_added existed have none, and --resume never
+    re-fetches them. The question list already carries createDate for every
+    question, so this costs no extra requests. Existing dates are never
+    overwritten, and a question the list has no createDate for stays without.
+    """
+    created = {m["questionId"]: m.get("createDate") for m in question_list}
+    stamped = 0
+    for qid, rec in results.items():
+        date = format_date_added(created.get(qid))
+        if date and not rec.get("date_added"):
+            rec["date_added"] = date
+            stamped += 1
+    return stamped
 
 
 def build_record_legacy(meta, detail):
@@ -245,6 +277,7 @@ def build_record_legacy(meta, detail):
         "answers": answers,
         "correct": correct,
         "explanation": f"<div>{answer.get('rationale') or ''}</div>",
+        "date_added": format_date_added(meta.get("createDate")),
     }
 
 
@@ -294,7 +327,7 @@ def load_existing(path):
 # Moving a field between these two tuples is all it takes to redraw the line;
 # generate.py merges the pair back together and doesn't care where a field sits.
 CONTENT_FIELDS = ("type", "prompt", "question", "answers", "correct")
-META_FIELDS    = ("domain", "skill", "difficulty", "explanation")
+META_FIELDS    = ("domain", "skill", "difficulty", "explanation", "date_added")
 
 # --section is the API's own name for the section; the bank files have always
 # used "reading" rather than "rw", so keep the filenames the repo expects.
@@ -329,8 +362,9 @@ def main():
     parser.add_argument("--domains", default=None, help="Comma-separated domain names to restrict to (default: all domains in the section)")
     parser.add_argument("--ids", default=None, help="Comma-separated question IDs to scrape (the short hex IDs used as keys in the output JSON, e.g. ac472881). Skips everything else in the section.")
     parser.add_argument("--ids-file", default=None, help="Path to a file with one question ID per line (blank lines and #-comments ignored)")
-    parser.add_argument("--out", default=None, help=f"Content JSON path — the practice-test serving file, holding {', '.join(CONTENT_FIELDS)} (default: <bank>-question-bank-content.json)")
-    parser.add_argument("--out-meta", default=None, help=f"Meta JSON path, holding {', '.join(META_FIELDS)} (default: alongside --out as <bank>-question-bank-meta.json)")
+    parser.add_argument("--raw", action="store_true", help="Write all fields to a single *-raw.json file instead of the content/meta split (default filename: <bank>-question-bank-raw.json)")
+    parser.add_argument("--out", default=None, help=f"Content JSON path — the practice-test serving file, holding {', '.join(CONTENT_FIELDS)} (default: <bank>-question-bank-content.json). With --raw, the raw output path (default: <bank>-question-bank-raw.json).")
+    parser.add_argument("--out-meta", default=None, help=f"Meta JSON path, holding {', '.join(META_FIELDS)} (default: alongside --out as <bank>-question-bank-meta.json). Ignored with --raw.")
     parser.add_argument("--concurrency", type=int, default=8, help="Concurrent detail-fetch workers (default: 8)")
     parser.add_argument("--limit", type=int, default=None, help="Only scrape the first N questions (for testing)")
     parser.add_argument("--resume", action="store_true", help="Skip question IDs already present in --out")
@@ -338,17 +372,27 @@ def main():
     args = parser.parse_args()
 
     bank = SECTION_TO_BANK_PREFIX[args.section]
-    content_path = args.out or f"{bank}-question-bank-content.json"
-    if args.out_meta:
-        meta_path = args.out_meta
-    elif args.out:
-        # Derive from --out so an explicit path still yields a matching pair:
-        # foo-content.json → foo-meta.json, otherwise foo.json → foo-meta.json.
-        stem, ext = os.path.splitext(args.out)
-        stem = stem[: -len("-content")] if stem.endswith("-content") else stem
-        meta_path = f"{stem}-meta{ext or '.json'}"
+
+    if args.raw:
+        if args.out:
+            stem, ext = os.path.splitext(args.out)
+            raw_path = f"{stem}-raw{ext or '.json'}"
+        else:
+            raw_path = f"{bank}-question-bank-raw.json"
+        content_path = meta_path = None
     else:
-        meta_path = f"{bank}-question-bank-meta.json"
+        raw_path = None
+        content_path = args.out or f"{bank}-question-bank-content.json"
+        if args.out_meta:
+            meta_path = args.out_meta
+        elif args.out:
+            # Derive from --out so an explicit path still yields a matching pair:
+            # foo-content.json → foo-meta.json, otherwise foo.json → foo-meta.json.
+            stem, ext = os.path.splitext(args.out)
+            stem = stem[: -len("-content")] if stem.endswith("-content") else stem
+            meta_path = f"{stem}-meta{ext or '.json'}"
+        else:
+            meta_path = f"{bank}-question-bank-meta.json"
     requested_domains = [d.strip() for d in args.domains.split(",")] if args.domains else None
     requested_ids = load_requested_ids(args.ids, args.ids_file)
 
@@ -374,6 +418,10 @@ def main():
     question_list = list(seen.values())
     print(f"Found {len(question_list)} unique questions.", file=sys.stderr)
 
+    # Kept whole: --ids/--limit narrow what gets fetched, not which existing
+    # records can be stamped with a date.
+    full_question_list = question_list
+
     if requested_ids:
         question_list = [m for m in question_list if m["questionId"] in requested_ids]
         found_ids = {m["questionId"] for m in question_list}
@@ -387,15 +435,22 @@ def main():
 
     results = {}
     if args.resume:
-        # Recombine the pair so a resumed run rewrites both halves intact —
-        # reading only the content file would blank the meta of finished ids.
-        existing_content = load_existing(content_path)
-        existing_meta    = load_existing(meta_path)
-        for qid in existing_content.keys() | existing_meta.keys():
-            results[qid] = {**existing_content.get(qid, {}), **existing_meta.get(qid, {})}
+        if args.raw:
+            results = load_existing(raw_path)
+        else:
+            # Recombine the pair so a resumed run rewrites both halves intact —
+            # reading only the content file would blank the meta of finished ids.
+            existing_content = load_existing(content_path)
+            existing_meta    = load_existing(meta_path)
+            for qid in existing_content.keys() | existing_meta.keys():
+                results[qid] = {**existing_content.get(qid, {}), **existing_meta.get(qid, {})}
         before = len(question_list)
         question_list = [m for m in question_list if m["questionId"] not in results]
         print(f"Resuming: {before - len(question_list)} already done, {len(question_list)} remaining.", file=sys.stderr)
+        if not args.raw:
+            stamped = stamp_missing_dates(results, full_question_list)
+            if stamped:
+                print(f"Stamped date_added on {stamped} existing question(s).", file=sys.stderr)
 
     completed = 0
     total = len(question_list)
@@ -404,7 +459,12 @@ def main():
         is_legacy = not meta.get("external_id")
         lookup_id = meta["ibn"] if is_legacy else meta["external_id"]
         detail = fetch_question_detail(session, lookup_id)
-        record = build_record_legacy(meta, detail) if is_legacy else build_record(meta, detail)
+        if args.raw:
+            record = {"meta": meta, "detail": detail}
+        elif is_legacy:
+            record = build_record_legacy(meta, detail)
+        else:
+            record = build_record(meta, detail)
         return meta["questionId"], record
 
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
@@ -420,13 +480,21 @@ def main():
             if completed % 25 == 0 or completed == total:
                 print(f"{completed}/{total}", file=sys.stderr)
             if completed % args.checkpoint_every == 0:
-                write_split(results, content_path, meta_path)
+                if args.raw:
+                    with open(raw_path, "w", encoding="utf-8") as f:
+                        json.dump(results, f, ensure_ascii=False, indent=2)
+                else:
+                    write_split(results, content_path, meta_path)
 
-    write_split(results, content_path, meta_path)
-
-    print(f"Wrote {len(results)} questions to {content_path} "
-          f"({', '.join(CONTENT_FIELDS)}) and {meta_path} "
-          f"({', '.join(META_FIELDS)})", file=sys.stderr)
+    if args.raw:
+        with open(raw_path, "w", encoding="utf-8") as f:
+            json.dump(results, f, ensure_ascii=False, indent=2)
+        print(f"Wrote {len(results)} questions to {raw_path} (raw API responses)", file=sys.stderr)
+    else:
+        write_split(results, content_path, meta_path)
+        print(f"Wrote {len(results)} questions to {content_path} "
+              f"({', '.join(CONTENT_FIELDS)}) and {meta_path} "
+              f"({', '.join(META_FIELDS)})", file=sys.stderr)
 
 
 if __name__ == "__main__":

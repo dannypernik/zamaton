@@ -132,6 +132,7 @@ def _test_code_status(code: str) -> str | None:
 # year, separated by /, -, or . (mixed separators like "8-1/26" also match —
 # not worth rejecting since the two sides are still unambiguous).
 _ADDED_DATE_RE = re.compile(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2}|\d{4})$")
+_ADDED_MONTH_RE = re.compile(r"^(\d{1,2})[/\-.](\d{2}|\d{4})$")
 
 
 def _parse_added_date(raw: str) -> str:
@@ -144,20 +145,28 @@ def _parse_added_date(raw: str) -> str:
     Used as an argparse `type=`, so a bad value raises ArgumentTypeError and
     argparse reports it — no separate validation needed at the call site.
     """
-    m = _ADDED_DATE_RE.match(raw.strip())
-    if not m:
-        raise argparse.ArgumentTypeError(
-            f"invalid date {raw!r} — expected m/d/yy, mm/dd/yyyy, or similar "
-            f"(1-2 digit month/day, 2- or 4-digit year, / - or . separators)"
-        )
-    month, day, year = m.groups()
-    if len(year) == 2:
-        year = f"20{year}"
-    try:
-        parsed = date(int(year), int(month), int(day))
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(f"invalid date {raw!r}: {e}") from e
-    return parsed.strftime("%m/%d/%Y")
+    s = raw.strip()
+    m = _ADDED_DATE_RE.match(s)
+    if m:
+        month, day, year = m.groups()
+        if len(year) == 2:
+            year = f"20{year}"
+        try:
+            parsed = date(int(year), int(month), int(day))
+        except ValueError as e:
+            raise argparse.ArgumentTypeError(f"invalid date {raw!r}: {e}") from e
+        return parsed.strftime("%m/%d/%Y")
+    mm = _ADDED_MONTH_RE.match(s)
+    if mm:
+        month, year = mm.groups()
+        if len(year) == 2:
+            year = f"20{year}"
+        if not 1 <= int(month) <= 12:
+            raise argparse.ArgumentTypeError(f"invalid month {raw!r}")
+        return f"{int(month):02d}/{year}"
+    raise argparse.ArgumentTypeError(
+        f"invalid date {raw!r} — expected m/d/yy, mm/dd/yyyy, or m/yyyy"
+    )
 
 
 def _date_sort_key(mmddyyyy: str) -> date:
@@ -1499,7 +1508,8 @@ def build_answer_key_html(
             continue
 
         # ── Regular question ──────────────────────────────────────────
-        expl_data  = explanations.get(qid, {})
+        base_qid   = qid[:-1] if qid.endswith(("+", "-")) else qid
+        expl_data  = explanations.get(base_qid, {})
         correct    = expl_data.get("correct", "") or sheet_answers.get(qid, "")
         expl_html  = expl_data.get("explanation", "")
         answers    = q.get("answers") or expl_data.get("answers") or {}
@@ -2500,10 +2510,11 @@ async def _render_added_date_worksheet(
     (e.g. "Area and Volume 1.27") since several skills can land in one sheet.
     """
     font_dir = _FONT_DIR
+    date_qids = {qid for qid, q in bank.items() if q.get("date_added") == added_date}
     candidates = [
         r for r in master_rows
         if r.get("Subject", "").strip() == subj_name
-        and r.get("Date added", "").strip() == added_date
+        and r.get("ID", "").strip() in date_qids
         and _test_code_status(r.get("Skill code", "").strip()) is None
     ]
     rows          = [r for r in candidates if r.get("ID", "").strip() not in live_test_ids]
@@ -2521,6 +2532,11 @@ async def _render_added_date_worksheet(
             print(f"    {r.get('Skill code','').strip()} ({r.get('ID','').strip()})")
 
     if not rows:
+        # Say why: a silent return reads as "nothing was added that day".
+        in_sheet = {r.get("ID", "").strip() for r in master_rows}
+        print(f"  {subj_name} {added_date}: no worksheet — {len(date_qids)} question(s) added, "
+              f"{len(date_qids - in_sheet)} not in the master spreadsheet, "
+              f"{len(date_qids & live_test_ids)} coded onto a live test.")
         return
 
     qs: list = []
@@ -2590,10 +2606,11 @@ async def _render_added_date_worksheet(
 async def run_added_date_worksheets(args, math_questions: dict, rw_questions: dict) -> None:
     """Standalone entry point: build the 'New questions' worksheet + answer
     key for both subjects, covering every non-practice-test question added
-    on args.date (already normalized by _parse_added_date). If args.date is
-    None, do this once per distinct 'Date added' value found among
-    non-practice-test rows, oldest first — optionally restricted to dates
-    on/after args.since, to skip old bulk-import batches."""
+    on args.date (already normalized by _parse_added_date). args.date may be
+    a full MM/DD/YYYY (exact match) or MM/YYYY (all dates in that month). If
+    args.date is None, do this once per distinct 'Date added' value found
+    among non-practice-test rows, oldest first — optionally restricted to
+    dates on/after args.since, to skip old bulk-import batches."""
     master_rows = load_master_csv()
 
     sheet_answers: dict[str, str] = {}
@@ -2621,29 +2638,32 @@ async def run_added_date_worksheets(args, math_questions: dict, rw_questions: di
          "SAT Reading & Writing", False),
     ]
 
-    if args.date:
+    if args.date and args.date.count("/") == 2:
         target_dates = [args.date]
     else:
-        subject_names = {s[0] for s in subjects}
         found = {
-            row.get("Date added", "").strip()
-            for row in master_rows
-            if row.get("Subject", "").strip() in subject_names
-            and row.get("Date added", "").strip()
-            and _test_code_status(row.get("Skill code", "").strip()) is None
-            and row.get("ID", "").strip() not in live_test_ids
+            q["date_added"]
+            for _, bank, _, _, _, _ in subjects
+            for qid, q in bank.items()
+            if q.get("date_added") and qid not in live_test_ids
         }
         target_dates = sorted(found, key=_date_sort_key)
-        if args.since:
-            since_key = _date_sort_key(args.since)
-            skipped = [d for d in target_dates if _date_sort_key(d) < since_key]
-            target_dates = [d for d in target_dates if _date_sort_key(d) >= since_key]
-            if skipped:
-                print(f"  --since {args.since}: skipping {len(skipped)} earlier "
-                      f"date(s) ({', '.join(skipped)})")
-        print(f"No --date given — {len(target_dates)} distinct date(s) found "
-              f"with non-practice-test questions; generating one worksheet "
-              f"pair per date, oldest first.")
+        if args.date:  # MM/YYYY month filter
+            mm, yyyy = args.date.split("/")
+            target_dates = [d for d in target_dates
+                            if d.split("/")[0] == mm and d.split("/")[2] == yyyy]
+            print(f"  --date {args.date}: {len(target_dates)} date(s) in that month.")
+        else:
+            if args.since:
+                since_key = _date_sort_key(args.since)
+                skipped = [d for d in target_dates if _date_sort_key(d) < since_key]
+                target_dates = [d for d in target_dates if _date_sort_key(d) >= since_key]
+                if skipped:
+                    print(f"  --since {args.since}: skipping {len(skipped)} earlier "
+                          f"date(s) ({', '.join(skipped)})")
+            print(f"No --date given — {len(target_dates)} distinct date(s) found "
+                  f"with non-practice-test questions; generating one worksheet "
+                  f"pair per date, oldest first.")
         if not target_dates:
             return
 
@@ -3073,15 +3093,14 @@ def main() -> None:
     )
     p_new_date = p_new.add_mutually_exclusive_group()
     p_new_date.add_argument("--date", type=_parse_added_date,
-                       help="Date to match against the master sheet's 'Date added' column. "
-                            "Accepts m/d/yy, mm/dd/yyyy, or anything in between "
-                            "(1-2 digit month/day, 2- or 4-digit year, / - or . separators), "
-                            "e.g. 8/1/26, 08-01-2026, 8.1.26. Omit to generate one worksheet "
+                       help="Date or month to match: m/d/yy or mm/dd/yyyy for an exact date, "
+                            "m/yyyy or mm/yyyy for all dates in that month "
+                            "(/ - or . separators). Omit to generate one worksheet "
                             "per distinct date present in the sheet.")
     p_new_date.add_argument("--since", type=_parse_added_date,
-                       help="With no --date: only include dates on/after this cutoff "
-                            "(same formats as --date). Use to skip an old bulk-import "
-                            "date, e.g. --since 10/1/24.")
+                       help="Only include dates on/after this cutoff "
+                            "(same formats as --date, full date only). Use to skip an old "
+                            "bulk-import date, e.g. --since 10/1/24.")
     p_new.add_argument("--math-out", default=str(_REPO / "date-added"),
                        help="Math output directory (default: date-added/)")
     p_new.add_argument("--rw-out",   default=str(_REPO / "date-added"),
