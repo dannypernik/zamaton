@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Adds the questions tpa's bank holds that this repo's bank files lack.
 
-scrape_question_bank.py writes <bank>-question-bank-{content,meta}.json from
+get_questions.py writes <bank>-question-bank-{content,meta}.json from
 College Board's API. Those files go stale as College Board adds questions, and
 tpa's own bank (tpa/client/src/data/{math,reading}-question-bank.json, rebuilt
 nightly from tpa's database and pulled by tpa/scripts/pull_qbank_json.sh) is
@@ -15,7 +15,7 @@ so copying would silently change worksheets already generated. Scraping the
 new ids only leaves every existing record exactly as it was.
 
 Only NEW ids are added. A question College Board edits later keeps the version
-already here; re-scrape it by hand with scrape_question_bank.py --ids.
+already here; re-scrape it by hand with get_questions.py --ids.
 
 Usage:
     python3 update_question_bank.py             # scrape what is missing
@@ -89,7 +89,7 @@ def main():
             # --resume is what keeps the existing questions: without it the
             # scraper writes only the requested ids over both files.
             status |= subprocess.run(
-                [sys.executable, os.path.join(HERE, 'scrape_question_bank.py'),
+                [sys.executable, os.path.join(HERE, 'get_questions.py'),
                  '--section', section, '--ids-file', f.name, '--resume'],
                 cwd=HERE).returncode
         finally:

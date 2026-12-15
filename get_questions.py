@@ -24,11 +24,11 @@ forms (e.g. decimal equivalents of a fraction) that the modern API would
 include. A warning is printed for any such item.
 
 Usage:
-  python3 scrape_question_bank.py --section math   # → math-question-bank-{content,meta}.json
-  python3 scrape_question_bank.py --section rw     # → reading-question-bank-{content,meta}.json
-  python3 scrape_question_bank.py --section math --domains Algebra,"Advanced Math" --limit 20
-  python3 scrape_question_bank.py --section math --ids ac472881,3f5a3602
-  python3 scrape_question_bank.py --section math --ids-file wanted_ids.txt
+  python3 get_questions.py --section math   # → math-question-bank-{content,meta}.json
+  python3 get_questions.py --section rw     # → reading-question-bank-{content,meta}.json
+  python3 get_questions.py --section math --domains Algebra,"Advanced Math" --limit 20
+  python3 get_questions.py --section math --ids ac472881,3f5a3602
+  python3 get_questions.py --section math --ids-file wanted_ids.txt
 """
 
 import argparse
@@ -138,7 +138,7 @@ def extract_legacy_spr_correct(rationale_html):
 
 HEADERS = {
     "Content-Type": "application/json",
-    "User-Agent": "Mozilla/5.0 (scrape_question_bank.py; educational use)",
+    "User-Agent": "Mozilla/5.0 (get_questions.py; educational use)",
 }
 
 

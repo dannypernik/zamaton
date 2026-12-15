@@ -49,7 +49,7 @@ _SLT_SECOND_OUT           = Path.home() / "Projects/Open Path/_Tutoring/_Test Pr
 
 _FIGURES   = _REPO / "question-images/figures"
 
-# Question banks come from scrape_question_bank.py as a content/meta pair per
+# Question banks come from get_questions.py as a content/meta pair per
 # section: content holds what a practice test needs to serve and score a
 # question (type/prompt/question/answers/correct), meta holds the taxonomy and
 # the explanation. Nothing here cares about that boundary — load_*_bank()
@@ -1680,7 +1680,7 @@ def _load_bank(content: Path, meta: Path, legacy: Path, legacy_expl: Path,
             missing = content if not content.exists() else meta
             raise FileNotFoundError(
                 f"{missing.name} is missing — the bank is a content/meta pair. "
-                f"Re-run: python scrape_question_bank.py --section "
+                f"Re-run: python get_questions.py --section "
                 f"{'math' if 'math' in content.name else 'rw'}"
             )
         content_data, meta_data = _read_json(content), _read_json(meta)
