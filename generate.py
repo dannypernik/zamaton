@@ -47,7 +47,6 @@ _PRACTICE_TEST_SECOND_OUT = Path.home() / "Projects/Open Path/_Tutoring/_Test Pr
 _SLT_FIRST_OUT            = _REPO / "practice-tests/SLT"
 _SLT_SECOND_OUT           = Path.home() / "Projects/Open Path/_Tutoring/_Test Prep/SAT/_Practice tests/SLT"
 
-_FIGURES   = _REPO / "question-images/figures"
 
 # Question banks come from get_questions.py as a content/meta pair per
 # section: content holds what a practice test needs to serve and score a
@@ -1104,17 +1103,6 @@ def build_worksheet_html(
             f'<div class="prompt-text">{prompt_html}</div>' if prompt_html else ""
         )
 
-        fig_path = _FIGURES / f"{q_id}.png"
-        if fig_path.exists():
-            fig_b64 = base64.b64encode(fig_path.read_bytes()).decode()
-            figure_section = (
-                f'<figure class="image">'
-                f'<img src="data:image/png;base64,{fig_b64}" alt="Figure">'
-                f'</figure>'
-            )
-        else:
-            figure_section = ""
-
         if q_type == "image":
             answers_section = ""
             block_class = "question-image"
@@ -1145,7 +1133,6 @@ def build_worksheet_html(
           <span class="question-id">{q_id}</span>{skill_span}
         </div>
         {prompt_section}
-        {figure_section}
         <div class="question-text">{q_html}</div>
         {answers_section}
       </div>"""
@@ -1531,16 +1518,6 @@ def build_answer_key_html(
             f'<div class="prompt-text">{prompt_html}</div>' if prompt_html else ""
         )
 
-        fig_path = _FIGURES / f"{qid}.png"
-        figure_section = ""
-        if fig_path.exists():
-            fig_b64 = base64.b64encode(fig_path.read_bytes()).decode()
-            figure_section = (
-                f'<figure class="image">'
-                f'<img src="data:image/png;base64,{fig_b64}" alt="Figure">'
-                f'</figure>'
-            )
-
         if q_type == "image":
             answers_section = ""
             block_class = "question-image"
@@ -1591,7 +1568,6 @@ def build_answer_key_html(
       <span class="question-id">{qid}</span>
     </div>
     {prompt_section}
-    {figure_section}
     <div class="question-text">{q_html}</div>
     {answers_section}
   </div>
